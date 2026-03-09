@@ -142,20 +142,16 @@ def get_tokens():
 
 # -- API helpers ---------------------------------------------------------------
 
-def api_get(url, headers, params=None, max_retries=5):
-    """GET with rate-limit backoff and 429 retry."""
-    for attempt in range(max_retries):
+def api_get(url, headers, params=None):
+    """GET with rate-limit backoff and unlimited 429 retry."""
+    while True:
         resp = requests.get(url, headers=headers, params=params)
         if resp.status_code == 429:
-            retry_after = int(resp.headers.get("Retry-After", 60))
-            print(f"  Rate limited, waiting {retry_after}s...")
-            time.sleep(retry_after)
+            wait = int(resp.headers.get("X-RateLimit-Reset", 60))
+            print(f"  Rate limited, waiting {wait}s...")
+            time.sleep(wait)
             continue
-        remaining = resp.headers.get("X-RateLimit-Remaining")
-        if remaining is not None and min(int(v.strip()) for v in remaining.split(",")) < 5:
-            time.sleep(2)
         return resp
-    resp.raise_for_status()
 
 def get_workouts(access_token, start_page=1):
     workouts, page = [], start_page
