@@ -155,7 +155,6 @@ def api_get(url, headers, params=None):
         return resp
 
 WORKOUTS_CACHE = os.path.join(CACHE_DIR, "workouts.json")
-NO_FILE_CACHE  = os.path.join(CACHE_DIR, "no_file_ids.json")
 
 
 def load_cached_workouts():
@@ -168,18 +167,6 @@ def load_cached_workouts():
 def save_cached_workouts(workouts):
     with open(WORKOUTS_CACHE, "w") as f:
         json.dump(workouts, f)
-
-
-def load_no_file_ids():
-    if os.path.exists(NO_FILE_CACHE):
-        with open(NO_FILE_CACHE) as f:
-            return set(json.load(f))
-    return set()
-
-
-def save_no_file_ids(ids):
-    with open(NO_FILE_CACHE, "w") as f:
-        json.dump(list(ids), f)
 
 
 def get_workouts(access_token):
@@ -205,18 +192,6 @@ def get_workouts(access_token):
             break
         page += 1
     return workouts
-
-
-def get_fit_url(workout_id, access_token):
-    headers = {"Authorization": f"Bearer {access_token}"}
-    resp = api_get(
-        f"{BASE_URL}/v1/workouts/{workout_id}/workout_summary",
-        headers=headers,
-    )
-    if resp.status_code == 404:
-        return None
-    resp.raise_for_status()
-    return resp.json().get("workout_summary", {}).get("file", {}).get("url")
 
 
 def download_fit(url, path):
@@ -260,27 +235,23 @@ def main():
     workouts = get_workouts(access_token)
     print(f"\nFound {len(workouts)} workouts total.\n")
 
-    no_file_ids = load_no_file_ids()
-    skipped = downloaded = no_file = 0
+    skipped = downloaded = no_file = third_party = 0
 
     for i, workout in enumerate(workouts, 1):
         wid      = workout.get("id")
         filename = safe_filename(workout)
         filepath = os.path.join(OUTPUT_DIR, filename)
 
+        if workout.get("fitness_app_id", 0) >= 1000:
+            third_party += 1
+            continue
+
         if os.path.exists(filepath):
             skipped += 1
             continue
 
-        if wid in no_file_ids:
-            no_file += 1
-            continue
-
-        fit_url = get_fit_url(wid, access_token)
+        fit_url = (workout.get("workout_summary") or {}).get("file", {}).get("url")
         if not fit_url:
-            print(f"[{i}/{len(workouts)}] NO FILE    {filename}")
-            no_file_ids.add(wid)
-            save_no_file_ids(no_file_ids)
             no_file += 1
             continue
 
@@ -295,6 +266,7 @@ def main():
     print(f"  Downloaded : {downloaded}")
     print(f"  Skipped    : {skipped}  (already existed)")
     print(f"  No FIT file: {no_file}  (manual/incomplete workouts)")
+    print(f"  Third-party: {third_party}  (not available via API)")
     print(f"\nFiles saved to: {os.path.abspath(OUTPUT_DIR)}")
 
 
