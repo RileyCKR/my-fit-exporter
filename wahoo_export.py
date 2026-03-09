@@ -183,7 +183,8 @@ def save_no_file_ids(ids):
 
 
 def get_workouts(access_token):
-    workouts, page = [], 1
+    workouts = load_cached_workouts() or []
+    page = len(workouts) // 30 + 1
     headers = {"Authorization": f"Bearer {access_token}"}
     while True:
         resp = api_get(
@@ -199,6 +200,7 @@ def get_workouts(access_token):
         workouts.extend(batch)
         total = data.get("total", 0)
         print(f"  Fetched page {page} -- {len(workouts)}/{total} workouts")
+        save_cached_workouts(workouts)
         if len(workouts) >= total:
             break
         page += 1
@@ -250,19 +252,13 @@ def main():
 
     print("=== Wahoo FIT File Exporter ===\n")
 
-    workouts = load_cached_workouts()
-    if workouts:
-        print(f"Loaded {len(workouts)} workouts from cache.\n")
-
     tokens       = get_tokens()
     access_token = tokens["access_token"]
     print("Authenticated successfully.\n")
 
-    if not workouts:
-        print("Fetching workout list...")
-        workouts = get_workouts(access_token)
-        save_cached_workouts(workouts)
-        print(f"\nFound {len(workouts)} workouts total.\n")
+    print("Fetching workout list...")
+    workouts = get_workouts(access_token)
+    print(f"\nFound {len(workouts)} workouts total.\n")
 
     no_file_ids = load_no_file_ids()
     skipped = downloaded = no_file = 0
