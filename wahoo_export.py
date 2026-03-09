@@ -101,7 +101,31 @@ def wait_for_auth_code(cert_path, key_path):
 
 # -- Auth ----------------------------------------------------------------------
 
+TOKEN_CACHE = os.path.join(CACHE_DIR, "token.json")
+
+
+def load_cached_token():
+    if not os.path.exists(TOKEN_CACHE):
+        return None
+    with open(TOKEN_CACHE) as f:
+        data = json.load(f)
+    if time.time() >= data.get("expires_at", 0):
+        return None
+    return data
+
+
+def save_cached_token(token_data):
+    token_data["expires_at"] = time.time() + token_data.get("expires_in", 0)
+    with open(TOKEN_CACHE, "w") as f:
+        json.dump(token_data, f)
+
+
 def get_tokens():
+    cached = load_cached_token()
+    if cached:
+        print("Using cached auth token.\n")
+        return cached
+
     cert_path, key_path = generate_self_signed_cert()
 
     params = {
@@ -138,7 +162,9 @@ def get_tokens():
         "redirect_uri":  REDIRECT_URI,
     })
     resp.raise_for_status()
-    return resp.json()
+    token_data = resp.json()
+    save_cached_token(token_data)
+    return token_data
 
 
 # -- API helpers ---------------------------------------------------------------
@@ -238,7 +264,6 @@ def main():
     skipped = downloaded = no_file = third_party = 0
 
     for i, workout in enumerate(workouts, 1):
-        wid      = workout.get("id")
         filename = safe_filename(workout)
         filepath = os.path.join(OUTPUT_DIR, filename)
 
