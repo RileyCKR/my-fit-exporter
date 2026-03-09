@@ -180,25 +180,56 @@ def api_get(url, headers, params=None):
             continue
         return resp
 
-WORKOUTS_CACHE = os.path.join(CACHE_DIR, "workouts.json")
+def workout_month(workout):
+    """Return YYYY-MM string for a workout's start time."""
+    started = workout.get("starts", "")
+    try:
+        dt = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        return dt.strftime("%Y-%m")
+    except Exception:
+        return "unknown"
 
 
-def load_cached_workouts():
-    if os.path.exists(WORKOUTS_CACHE):
-        with open(WORKOUTS_CACHE) as f:
-            return json.load(f)
-    return None
+def load_all_cached_workouts():
+    """Load all monthly cache files and return (workouts, known_ids)."""
+    workouts = []
+    known_ids = set()
+    for path in sorted(Path(CACHE_DIR).glob("workouts_*.json")):
+        with open(path) as f:
+            for w in json.load(f):
+                workouts.append(w)
+                known_ids.add(w.get("id"))
+    return workouts, known_ids
 
 
-def save_cached_workouts(workouts):
-    with open(WORKOUTS_CACHE, "w") as f:
-        json.dump(workouts, f)
+def save_workouts_by_month(workouts):
+    """Merge workouts into per-month cache files."""
+    by_month = {}
+    for w in workouts:
+        month = workout_month(w)
+        by_month.setdefault(month, []).append(w)
+    for month, new_batch in by_month.items():
+        path = os.path.join(CACHE_DIR, f"workouts_{month}.json")
+        existing = []
+        if os.path.exists(path):
+            with open(path) as f:
+                existing = json.load(f)
+        existing_ids = {w.get("id") for w in existing}
+        merged = existing + [w for w in new_batch if w.get("id") not in existing_ids]
+        with open(path, "w") as f:
+            json.dump(merged, f)
 
 
 def get_workouts(access_token):
-    workouts = load_cached_workouts() or []
-    page = len(workouts) // 30 + 1
+    cached, known_ids = load_all_cached_workouts()
+    if cached:
+        print(f"  Loaded {len(cached)} workouts from cache.")
+
+    new_workouts = []
+    page = 1
+    found_cached = False
     headers = {"Authorization": f"Bearer {access_token}"}
+
     while True:
         resp = api_get(
             f"{BASE_URL}/v1/workouts",
@@ -210,14 +241,25 @@ def get_workouts(access_token):
         batch = data.get("workouts", [])
         if not batch:
             break
-        workouts.extend(batch)
+
+        for w in batch:
+            if w.get("id") in known_ids:
+                found_cached = True
+                break
+            new_workouts.append(w)
+
         total = data.get("total", 0)
-        print(f"  Fetched page {page} -- {len(workouts)}/{total} workouts")
-        save_cached_workouts(workouts)
-        if len(workouts) >= total:
+        print(f"  Fetched page {page} -- {len(new_workouts)} new workouts")
+
+        if found_cached or len(new_workouts) + len(cached) >= total:
             break
         page += 1
-    return workouts
+
+    if new_workouts:
+        save_workouts_by_month(new_workouts)
+        print(f"  Cached {len(new_workouts)} new workouts.")
+
+    return new_workouts + cached
 
 
 def download_fit(url, path):
