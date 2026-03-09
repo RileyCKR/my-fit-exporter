@@ -12,6 +12,7 @@ Setup:
   5. Run: python wahoo_export.py
 """
 
+import argparse
 import os
 import re
 import ssl
@@ -93,7 +94,8 @@ def wait_for_auth_code(cert_path, key_path):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
-    server.handle_request()
+    while not auth_code:
+        server.handle_request()
 
 
 # -- Auth ----------------------------------------------------------------------
@@ -140,11 +142,26 @@ def get_tokens():
 
 # -- API helpers ---------------------------------------------------------------
 
-def get_workouts(access_token):
-    workouts, page = [], 1
+def api_get(url, headers, params=None, max_retries=5):
+    """GET with rate-limit backoff and 429 retry."""
+    for attempt in range(max_retries):
+        resp = requests.get(url, headers=headers, params=params)
+        if resp.status_code == 429:
+            retry_after = int(resp.headers.get("Retry-After", 60))
+            print(f"  Rate limited, waiting {retry_after}s...")
+            time.sleep(retry_after)
+            continue
+        remaining = resp.headers.get("X-RateLimit-Remaining")
+        if remaining is not None and min(int(v.strip()) for v in remaining.split(",")) < 5:
+            time.sleep(2)
+        return resp
+    resp.raise_for_status()
+
+def get_workouts(access_token, start_page=1):
+    workouts, page = [], start_page
     headers = {"Authorization": f"Bearer {access_token}"}
     while True:
-        resp = requests.get(
+        resp = api_get(
             f"{BASE_URL}/v1/workouts",
             headers=headers,
             params={"page": page, "per_page": 30},
@@ -166,7 +183,7 @@ def get_workouts(access_token):
 
 def get_fit_url(workout_id, access_token):
     headers = {"Authorization": f"Bearer {access_token}"}
-    resp = requests.get(
+    resp = api_get(
         f"{BASE_URL}/v1/workouts/{workout_id}/workout_summary",
         headers=headers,
     )
@@ -200,6 +217,11 @@ def safe_filename(workout):
 # -- Main ----------------------------------------------------------------------
 
 def main():
+    parser = argparse.ArgumentParser(description="Wahoo FIT File Exporter")
+    parser.add_argument("--start-page", type=int, default=1,
+                        help="Page to resume fetching workouts from (default: 1)")
+    args = parser.parse_args()
+
     if not CLIENT_ID or not CLIENT_SECRET:
         print("ERROR: Set WAHOO_CLIENT_ID and WAHOO_CLIENT_SECRET in .env or environment.")
         return
@@ -212,7 +234,7 @@ def main():
     print("Authenticated successfully.\n")
 
     print("Fetching workout list...")
-    workouts = get_workouts(access_token)
+    workouts = get_workouts(access_token, start_page=args.start_page)
     print(f"\nFound {len(workouts)} workouts total.\n")
 
     skipped = downloaded = no_file = 0
