@@ -12,7 +12,7 @@ Setup:
   5. Run: python wahoo_export.py
 """
 
-import argparse
+import json
 import os
 import re
 import ssl
@@ -48,6 +48,7 @@ CLIENT_ID     = os.environ.get("WAHOO_CLIENT_ID", "")
 CLIENT_SECRET = os.environ.get("WAHOO_CLIENT_SECRET", "")
 REDIRECT_URI  = "https://localhost:8080/callback"
 OUTPUT_DIR    = "./wahoo_fit_files"
+CACHE_DIR     = "./.cache"
 # -----------------------------------------------------------------------------
 
 BASE_URL  = "https://api.wahooligan.com"
@@ -153,8 +154,36 @@ def api_get(url, headers, params=None):
             continue
         return resp
 
-def get_workouts(access_token, start_page=1):
-    workouts, page = [], start_page
+WORKOUTS_CACHE = os.path.join(CACHE_DIR, "workouts.json")
+NO_FILE_CACHE  = os.path.join(CACHE_DIR, "no_file_ids.json")
+
+
+def load_cached_workouts():
+    if os.path.exists(WORKOUTS_CACHE):
+        with open(WORKOUTS_CACHE) as f:
+            return json.load(f)
+    return None
+
+
+def save_cached_workouts(workouts):
+    with open(WORKOUTS_CACHE, "w") as f:
+        json.dump(workouts, f)
+
+
+def load_no_file_ids():
+    if os.path.exists(NO_FILE_CACHE):
+        with open(NO_FILE_CACHE) as f:
+            return set(json.load(f))
+    return set()
+
+
+def save_no_file_ids(ids):
+    with open(NO_FILE_CACHE, "w") as f:
+        json.dump(list(ids), f)
+
+
+def get_workouts(access_token):
+    workouts, page = [], 1
     headers = {"Authorization": f"Bearer {access_token}"}
     while True:
         resp = api_get(
@@ -173,7 +202,6 @@ def get_workouts(access_token, start_page=1):
         if len(workouts) >= total:
             break
         page += 1
-        time.sleep(0.5)
     return workouts
 
 
@@ -213,26 +241,30 @@ def safe_filename(workout):
 # -- Main ----------------------------------------------------------------------
 
 def main():
-    parser = argparse.ArgumentParser(description="Wahoo FIT File Exporter")
-    parser.add_argument("--start-page", type=int, default=1,
-                        help="Page to resume fetching workouts from (default: 1)")
-    args = parser.parse_args()
-
     if not CLIENT_ID or not CLIENT_SECRET:
         print("ERROR: Set WAHOO_CLIENT_ID and WAHOO_CLIENT_SECRET in .env or environment.")
         return
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+    os.makedirs(CACHE_DIR, exist_ok=True)
 
     print("=== Wahoo FIT File Exporter ===\n")
+
+    workouts = load_cached_workouts()
+    if workouts:
+        print(f"Loaded {len(workouts)} workouts from cache.\n")
+
     tokens       = get_tokens()
     access_token = tokens["access_token"]
     print("Authenticated successfully.\n")
 
-    print("Fetching workout list...")
-    workouts = get_workouts(access_token, start_page=args.start_page)
-    print(f"\nFound {len(workouts)} workouts total.\n")
+    if not workouts:
+        print("Fetching workout list...")
+        workouts = get_workouts(access_token)
+        save_cached_workouts(workouts)
+        print(f"\nFound {len(workouts)} workouts total.\n")
 
+    no_file_ids = load_no_file_ids()
     skipped = downloaded = no_file = 0
 
     for i, workout in enumerate(workouts, 1):
@@ -241,13 +273,18 @@ def main():
         filepath = os.path.join(OUTPUT_DIR, filename)
 
         if os.path.exists(filepath):
-            print(f"[{i}/{len(workouts)}] SKIP       {filename}")
             skipped += 1
+            continue
+
+        if wid in no_file_ids:
+            no_file += 1
             continue
 
         fit_url = get_fit_url(wid, access_token)
         if not fit_url:
             print(f"[{i}/{len(workouts)}] NO FILE    {filename}")
+            no_file_ids.add(wid)
+            save_no_file_ids(no_file_ids)
             no_file += 1
             continue
 
@@ -257,8 +294,6 @@ def main():
             downloaded += 1
         except Exception as e:
             print(f"[{i}/{len(workouts)}] ERROR      {filename} ({e})")
-
-        time.sleep(0.3)
 
     print(f"\n=== Done ===")
     print(f"  Downloaded : {downloaded}")

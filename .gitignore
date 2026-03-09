@@ -1,4 +1,5 @@
 .env
+.cache/
 wahoo_fit_files/
 __pycache__/
 *.pyc
