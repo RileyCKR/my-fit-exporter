@@ -234,7 +234,7 @@ def get_workouts(access_token):
         resp = api_get(
             f"{BASE_URL}/v1/workouts",
             headers=headers,
-            params={"page": page, "per_page": 30},
+            params={"page": page, "per_page": 100},
         )
         resp.raise_for_status()
         data  = resp.json()
