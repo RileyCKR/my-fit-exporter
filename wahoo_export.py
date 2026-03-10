@@ -309,9 +309,7 @@ def main():
         filename = safe_filename(workout)
         filepath = os.path.join(OUTPUT_DIR, filename)
 
-        if workout.get("fitness_app_id", 0) >= 1000:
-            third_party += 1
-            continue
+
 
         if os.path.exists(filepath):
             skipped += 1
@@ -319,8 +317,12 @@ def main():
 
         fit_url = (workout.get("workout_summary") or {}).get("file", {}).get("url")
         if not fit_url:
-            no_file += 1
-            continue
+            if (workout.get("fitness_app_id") or 0) >= 1000:
+                third_party += 1
+                continue
+            else:
+                no_file += 1
+                continue
 
         try:
             download_fit(fit_url, filepath)
